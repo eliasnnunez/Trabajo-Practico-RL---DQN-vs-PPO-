@@ -1,0 +1,69 @@
+Posible(? estructura
+
+############################################### 
+Primera parte:
+	Breve explicación de DQN: 
+		-combina Q-Learning con redes neuronales
+		-e-greedy como politica
+		-busca estimar los returns para cada estado-accion (Q(s,a)) y lo hace con una red neuronal
+		-tiene una red target que no se actualiza constantemente, lo hace luego de un tiempo que el algoritmo haya aprendido (mantiene los valores congelados para entrenar y se va actualizando periodicamente)
+		-va guardando un historial de experiencias (el buffer replay) para estudiarlas despues (relacionado con el item anterios, los pesos no se van ajustando en cada paso, lo hacen despues de un tiempo)
+		-Ciclo de entrenamiento be like: 
+			(puede ir o no, quiza solo nombrar las partes mostrando cada bloque de codigo de la implentacion del acrobot para decir: acá el epsilon-greedy, aca esto otro, bla bla bla...)
+			(la red Q arranca aleatoria)
+			* el agente observa un estado s y elige una accion a usando epsilon greedy
+			* se toma un lote de transiciones:
+				> se juntan un minimo de experiencias ("LEARNING_STARTS" en el codigo) 
+				> se toma un lote de transisiones (pasos, por ejemplo el paso 5 del episodio 3, se toman varios pasos por lote, BATCH_SIZE en el codigo indica cuantos paso por lote se toman)
+			* se calcula el valor objetivo para cada transicion del lote con la funcion usando la ecuacion de Bellman (la ecucion target en el codigo) y la red objetivo
+			* calculamos el error (usando la funcion loss) y acutalizamos la red principal (No la target)
+			* despues de una cantidad C de pasos cargamos los nnuevos pesos en la red target
+
+	
+	Breve explicación de PPO:
+		- otro paradigma distinto al anterior: buscamos aprender una política
+		- la politica que vamos a estar estimando y actualizando es una distribucion de probabilidad (puede ser discreta o continua)
+		- usamos redes neuronales que reciben un estado y nos devuelven la probabilidad de tomar cada accion
+			* el ACTOR es el "cerebro" del algorítmo, es una red que recibe un estado y nos da las probabilidades de las acciones que tenemos
+			* el CRITICO es una red (en nuestro código ambas redes estan juntas, son 2 cabezas de la misma red) que busca estimar el retorno esperado v(s), y lousamos para comparar con las salidas del actor, a ver si las nuevas politicas son mejores o no
+		- tenemos el ROLLOUT BUFFER, que es memoria temporal que guarda pocos pasos (a diferencia de DQN que el buffer guardaba muchos). Guardamos pasos consecutivos con la politica actual, entrenamos y los borramos.
+		- Funcion de ventaja GAE: vemos que onda las recompensas reales obtenidas para una accion a_t y comparamos con la estimada por el crítico, si esta recompensa fue mejor, aumentamos la proba de a_t, si fue peor, la disminuimos
+		- CLipping: como guardamos pocos pasitos y entrenamos, por las dudas para prevenir que se nos vaya a la mierda la actualizacion de los pesos y cambiemos de golpe una politica, acotamos el cambio que podemos tener en una politica dentro de un rango seguro [1 - e, 1 + e] (en el codigoe CLIP_EPS = 0.2)
+		- un ciclo de entrenamiento se ve como:
+			* Jugamos N pasos seguidos con la politica actual, los guardamos en secuencia (en el código es el bloque A: juntar experiencia)
+			* Calculamos retornos y ventaja GAE: recorremos la secuencia hacia atras para calcular el retorno acumulado y la ventaja (con la formulita, en el código es el bloque B)
+			* Optimizamos por "epocas" (minibatches): los N pasos recolectados se mezclan y se dividen en en lotes chicos (BATCH_SIZE) y se recorren varias veces (epopcas, en el codigo es UPDATE_EPOCHS la cantidad de veces que se recorren)
+				> actualizamos el actor: calculamos el ratio (nueva politica)/(vieja politica) y multiplicamos por la ventaja GAE
+				> actualizamos el crítico con el error cuadrático medio para que la prediccion se acerque a lo obserado
+			* Vaciamos el ROLLOUT_BUFFER y volvemos a inicial el ciclo con una nueva politica
+
+
+############################################### 
+Segunda parte:
+	Motivación: es medio lo mismo usar PPO y DQN más allá de sus diferencias de implementación no? Nao nao
+	Usando como guía el TP implementamos un PPO para el entorno Pendulum, y quisimos ver si era masomenos lo mismo usar DQN
+	DIFERENCIA IMPORTANTE en los dos modelos: PPO admite espacios de acciones discretos y continuos, mientras que DQN solo discretos (por cómo es el algoritmo basicamente dado un estado intentamos recordar que accion del pasado nos da la maxima recompensa para ese estado, si las acciones son infinitas se rompe porque no podriamos tenerlo precalculado). Solucion masomenos: discretizar el espacio continuo de acciones, el nuevo problema: precision vs eficiencia, si discretizamos en pocos bins (poco preciso), somos "brutos" a la hora de encontrar una solucion optima, no podemos hacer micro ajustes, tenemos un techo virtual bajo (depende igul el problema)
+por otro lado, si usamos muchos bins, si bien somos precisos, el programa tarda muchisimo en converger, muchas veces tener muchas acciones disponibles termina haciendo que el agente no aprenda (mucho abarca poco aprieta), si tenemos por ejemplo un espacio de 25 acciones posibles, hasta que explore todas me vuelvo boludo, en muchisimos casos tener pocos bins le gana por goleada a tener muchos, porque si bien no llego a una solucion muy optima, llego a algo (el que acciona vs el perfeccionista)
+	Entorno simple: Pendulum - Comparación con PPO vs DQN con bins = 3 vs DQN con bins = 25
+		este caso igual no nos muestra que PPO sea MUCHO mejor que DQN, pero si nos muestra como la cantidad de bins en DQN afecta 
+	Entorno un poco más complejo: BipedalWalker
+		En el anterior caso, teniamos que discretizar una unica variable, y no funcionaba tan mal, así nos pusimos a buscar casos un poco mas bordes donde se rompa DQN, usamos el entorno de bipedal walker, un robotito cque quiere caminar, tiene dos patas y en cada pata tiene 2 articulacione con motores donde cada motor hhace fuerza, ahora el espacio de accion es R^4, (va no porque los motores giran 360 grados, pero cardinalmente si es R^4), acá pasan cosas curiosas, es una generalizacion del pendulo, en elntrenamiento podemos ver como con DQN con 2 bins para cada motor (prendido o apagado) el robot aprende muy rápuido como caminar y ganar muchos puntos, para DQN con 5 bins el robot tiene tantas opciones que incluso luego de 1 millon de pasos no aprende a caminar, y con PPO, si bien arranca lento el aprendizaje, a la larga es el que mejor aprende 
+
+
+############################################### 
+Tercera parte:
+	Motivación intentar explotar la diferecia politica determinista vs politica estocástica para ver casos donde DQN explota y PPO anda.
+	Como DQN es determinista, cuando la politca óptima tenga aleatoriedad no va a funcar muy bien
+	Se nos ocurrieron dos casos donde DQN no anda:
+		Entorno del pasillo corto, ejemplo de Sutton que mencionaron en clase:
+			> Se tiene un pasillo con 4 casillas una al lado de la otra S1, S2, S3, S4, S4 es la meta y el agente gana si llega a la meta, el agente spawnea en una casiila aleatoria, no sabe en cual, y sus acciones son derecha e izquierda pero hay una trampa, la casilla S2 esta invertida (si el agente busca la derecha va a la izquierda), como el agente no sabe donde esta, una politica determinista (por ejemplo ir siempre a derecha o siempre a izquierda) se queda en bucle y el agente nunca sale (o sale muy pocas veces pero sin saber por qué sale)
+		Entorno piedra papel tijeras contra un oponente adaptativo:
+		> con motivcacion de teoria de juegos, podemos pensar en el siguiente experimento, jugamos a piedra papel tijeras, y ganamos 1 si ganamos, -1 si perdemos y 0 si empatamos,  pero el oponente tambien piensa, nos analiza y juega contra nuestra estyrategia, si tenemos una estrategia deteerminista (por ejemplo jugar siempre piedra), el oponente puede descifrarnos y jugar contra eso para ganar. La politica optima, se encuentra en el equilibrio de nash, jugar con proba 1/3 cualquier accion, pero a esta política no podrías llegar de una forma deterministica, en cambio, con PPO si, muestro los gráfiquitos 
+		
+
+
+
+
+
+
+
